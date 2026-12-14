@@ -42,17 +42,17 @@ function New-ADOrganizationalUnit {
     $script:writes++
 }
 function New-ADUser {
-    param($Name,$DisplayName,$GivenName,$Surname,$Department,$Title,$SamAccountName,$UserPrincipalName,$Path,$Description,$Enabled,$PassThru,$Server)
+    param($Name,$DisplayName,$GivenName,$Surname,$Department,$Title,$SamAccountName,$UserPrincipalName,$Path,$Description,$Enabled,$PassThru,$Server,$EmployeeID,$Company,$Office,$EmailAddress,$OtherAttributes)
     if ($Enabled) { throw 'Unexpected enabled account' }
     if ($script:objects.ContainsKey("$Path|$SamAccountName")) { throw 'Duplicate user' }
-    $user = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; SamAccountName = $SamAccountName; Description = $Description; Manager = $null; GivenName = $GivenName; Department = $Department; Title = $Title }
+    $user = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; SamAccountName = $SamAccountName; Description = $Description; Manager = $null; GivenName = $GivenName; Department = $Department; Title = $Title; EmployeeID = $EmployeeID; Company = $Company; Office = $Office; Mail = $EmailAddress; EmployeeType = $OtherAttributes.employeeType; DisplayName = $DisplayName }
     $script:objects["$Path|$SamAccountName"] = $user
     $script:writes++
     $user
 }
 function New-ADGroup {
     param($Name,$SamAccountName,$GroupScope,$GroupCategory,$Path,$Description,$PassThru,$Server)
-    $group = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; Description = $Description; Member = @() }
+    $group = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; Description = $Description; SamAccountName = $SamAccountName; Member = @() }
     $script:objects["$Path|$SamAccountName"] = $group
     $script:writes++
     $group
@@ -120,6 +120,24 @@ function Add-ADGroupMember {
     try { & $scriptPath @lab -UserCount 9 -ContractorCount 1 | Out-Null }
     catch { $rejected = $true }
     Assert-True ($rejected -and ((Get-MockWrites) -eq 0)) 'Invalid counts must fail before writes'
+    Reset-Mock
+    $extended = & $scriptPath @lab -ExtendedScenarios -ServiceAccountCount 2
+    Assert-True ($extended.Groups.Count -eq 5) 'Extended group count'
+    Assert-True (($extended.Groups | Where-Object Name -eq 'SVLab-Empty').DirectMembers.Count -eq 0) 'Empty group'
+    Assert-True (($extended.Groups | Where-Object Name -eq 'SVLab-Operations').DirectMembers.Count -eq 5) 'Ops group excludes first staff member'
+    $eng = $extended.Users | Where-Object Account -eq 'svlab-eng-01'
+    $ops = $extended.Users | Where-Object Account -eq 'svlab-ops-01'
+    $fin = $extended.Users | Where-Object Account -eq 'svlab-fin-01'
+    Assert-True ($eng.DisplayName -eq $ops.DisplayName -and $eng.Account -ne $ops.Account) 'Duplicate display names'
+    Assert-True (-not $ops.Department -and -not $fin.Title) 'Known missing attributes'
+    $actualOps = Get-MockObject "CN=$($ops.Account),$($ops.Path)"
+    Assert-True (-not $actualOps.Department -and $actualOps.EmployeeID -eq $ops.EmployeeID -and $actualOps.EmployeeType -eq 'Employee') 'Extended attributes written'
+    $human = @($extended.Users | Where-Object AccountType -ne 'Service')
+    Assert-True (@($human.EmployeeID | Sort-Object -Unique).Count -eq 25) 'Unique employee IDs'
+    $writes = Get-MockWrites
+    $again = & $scriptPath @lab -ExtendedScenarios -ServiceAccountCount 2
+    Assert-True ((Get-MockWrites) -eq $writes) 'Extended rerun must not write'
+    Assert-True (($extended | ConvertTo-Json -Depth 8 -Compress) -eq ($again | ConvertTo-Json -Depth 8 -Compress)) 'Extended manifest must repeat'
     Write-Host 'Mock AD smoke tests passed.'
 }
 finally

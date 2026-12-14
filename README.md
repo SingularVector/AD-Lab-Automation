@@ -46,6 +46,27 @@ This creates 480 employees, 20 contractors and 15 service accounts. There are 10
 
 The script creates SVLab at the domain root, with People/Employees, People/Contractors, and Groups beneath it. Service Accounts is created when requested. Staff are distributed evenly across Engineering, Operations and Finance, with any remainder assigned in that order. Stable account IDs are also used as the CN to allow duplicate display names. Contractors report to the Operations lead. The default FileReaders scenario still has two direct members and seven recursive users; larger datasets adjust group membership automatically.
 
+## Extended test scenarios
+
+Use `-ExtendedScenarios` on a fresh dataset for identity lifecycle and directory reporting experiments:
+
+```powershell
+$expected = .\scripts\New-ADLabDataset.ps1 @lab -ExtendedScenarios
+```
+
+This optional profile adds synthetic employee IDs, employee types, company, office locations and email addresses under the reserved example.test domain. Service accounts remain without personal/HR attributes. It guarantees these cases (including in a minimum-size dataset):
+
+| Scenario | Expected result |
+| --- | --- |
+| Duplicate display name | svlab-eng-01 and svlab-ops-01 share a name but have unique account IDs and CNs |
+| Missing department | svlab-ops-01 |
+| Missing title | svlab-fin-01 |
+| No additional fixture group | svlab-ops-01 (standard AD primary group still applies) |
+| Empty group | SVLab-Empty |
+| Additional department groups | SVLab-Operations and SVLab-Finance contain staff, excluding svlab-ops-01 |
+
+The manifest includes direct memberships for every fixture group. The original nested FileReaders scenario remains unchanged for the default dataset. All new accounts still start disabled.
+
 ## Reruns and verification
 
 Run with the same configuration and PowerShell runtime to reuse marked objects, restore assigned manager links and add missing group memberships. Existing attributes, unassigned manager fields and extra memberships remain untouched. The returned manifest describes intended state, not a fresh directory inventory.

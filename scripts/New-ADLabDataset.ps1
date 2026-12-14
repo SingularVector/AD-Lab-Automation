@@ -38,7 +38,9 @@ param
     [int]$ServiceAccountCount = 0,
 
     [ValidateRange(0, 10000)]
-    [int]$UsersWithoutManager = 0
+    [int]$UsersWithoutManager = 0,
+
+    [switch]$ExtendedScenarios
 )
 
 $ErrorActionPreference = 'Stop'
@@ -57,6 +59,11 @@ if ($UsersWithoutManager -gt $staffCount)
 # Different configurations must use a fresh dataset rather than silently
 # mixing marked objects created with different assumptions.
 $marker = "SingularVector AD lab dataset v3; seed=$Seed; users=$UserCount; contractors=$ContractorCount; services=$ServiceAccountCount; missingManagers=$UsersWithoutManager"
+if ($ExtendedScenarios)
+{
+    $marker += '; extended=true'
+}
+
 $domain = Get-ADDomain -Server $Server
 
 if ($domain.DNSRoot -ne $LabDomain)
@@ -196,6 +203,9 @@ for ($number = 0; $number -lt $UsersWithoutManager; $number++)
 }
 
 $users = @{}
+$identityNumber = 0
+$duplicateGivenName = $null
+$duplicateSurname = $null
 
 foreach ($person in $people)
 {
@@ -209,9 +219,45 @@ foreach ($person in $people)
     {
         $givenName = $givenNames[$random.Next($givenNames.Count)]
         $surname = $surnames[$random.Next($surnames.Count)]
+        if ($ExtendedScenarios)
+        {
+            # Guarantee a duplicate display name without compromising account IDs.
+            switch ($account)
+            {
+                'svlab-eng-01'
+                {
+                    $duplicateGivenName = $givenName
+                    $duplicateSurname = $surname
+                }
+                'svlab-ops-01'
+                {
+                    $givenName = $duplicateGivenName
+                    $surname = $duplicateSurname
+                }
+            }
+        }
         $displayName = "$givenName $surname"
     }
     $person | Add-Member -NotePropertyName DisplayName -NotePropertyValue $displayName
+
+    if ($ExtendedScenarios -and $person.AccountType -ne 'Service')
+    {
+        # Assign synthetic HR attributes, with two known incomplete records.
+        $identityNumber++
+        $person | Add-Member -NotePropertyMembers @{
+            EmployeeID   = 'SV-{0:00000}' -f $identityNumber
+            EmployeeType = $person.AccountType
+            Company      = 'SingularVector Lab'
+            Office       = @('Zurich', 'Locarno', 'Geneva')[($identityNumber - 1) % 3]
+            Mail         = "$account@example.test"
+        }
+
+        switch ($account)
+        {
+            'svlab-ops-01' { $person.Department = $null }
+            'svlab-fin-01' { $person.Title = $null }
+        }
+    }
 
     $lookup = @{
         Filter      = "SamAccountName -eq '$account'"
@@ -239,8 +285,23 @@ foreach ($person in $people)
         {
             $newUser.GivenName = $givenName
             $newUser.Surname = $surname
-            $newUser.Department = $person.Department
-            $newUser.Title = $person.Title
+            if ($person.Department)
+            {
+                $newUser.Department = $person.Department
+            }
+            if ($person.Title)
+            {
+                $newUser.Title = $person.Title
+            }
+
+            if ($ExtendedScenarios)
+            {
+                $newUser.EmployeeID = $person.EmployeeID
+                $newUser.Company = $person.Company
+                $newUser.Office = $person.Office
+                $newUser.EmailAddress = $person.Mail
+                $newUser.OtherAttributes = @{ 'employeeType' = $person.EmployeeType }
+            }
         }
 
         $existing = New-ADUser @newUser
@@ -272,7 +333,13 @@ foreach ($person in $people)
 
 $groups = @{}
 
-foreach ($name in 'SVLab-Engineering', 'SVLab-FileReaders')
+$groupNames = @('SVLab-Engineering', 'SVLab-FileReaders')
+if ($ExtendedScenarios)
+{
+    $groupNames += 'SVLab-Operations', 'SVLab-Finance', 'SVLab-Empty'
+}
+
+foreach ($name in $groupNames)
 {
     $lookup = @{
         Filter      = "SamAccountName -eq '$name'"
@@ -315,6 +382,26 @@ $memberships = @(
     }
     @{ Group = $fileReaders; Member = $engineering }
     @{ Group = $fileReaders; Member = $users['svlab-eng-lead'] }
+
+    if ($ExtendedScenarios)
+    {
+        # Group membership is a deliberately independent fixture. The first
+        # Operations staff member has no additional fixture group memberships.
+        foreach ($person in $people)
+        {
+            if ($person.Role -ne 'Staff')
+            {
+                continue
+            }
+
+            switch -Wildcard ($person.Account)
+            {
+                'svlab-ops-01' { break }
+                'svlab-ops-*'  { @{ Group = $groups['SVLab-Operations']; Member = $users[$person.Account] } }
+                'svlab-fin-*'  { @{ Group = $groups['SVLab-Finance']; Member = $users[$person.Account] } }
+            }
+        }
+    }
 )
 
 foreach ($membership in $memberships)
@@ -329,6 +416,27 @@ foreach ($membership in $memberships)
 }
 
 # Return the expected fixture so it can be saved or compared with AD queries.
+$expectedGroups = @(
+    foreach ($name in $groupNames)
+    {
+        $group = $groups[$name]
+        [pscustomobject]@{
+            Name = $name
+            DirectMembers = @($memberships | Where-Object { $_.Group.DistinguishedName -eq $group.DistinguishedName } | ForEach-Object {
+                if ($_.Member.SamAccountName)
+                {
+                    $_.Member.SamAccountName
+                }
+                else
+                {
+                    # The only nested group in the fixture is Engineering.
+                    'SVLab-Engineering'
+                }
+            })
+        }
+    }
+)
+
 [pscustomobject]@{
     Domain              = $domain.DNSRoot
     Seed                = $Seed
@@ -338,6 +446,8 @@ foreach ($membership in $memberships)
     ServiceAccountCount = $ServiceAccountCount
     UsersWithoutManager = $UsersWithoutManager
     AccountsWithoutManager = @($people | Where-Object { -not $_.Manager } | Select-Object -ExpandProperty Account)
+    ExtendedScenarios   = [bool]$ExtendedScenarios
+    Groups              = $expectedGroups
     Users               = $people
     FileReadersDirect   = @('SVLab-Engineering', 'svlab-eng-lead')
     FileReadersExpanded = @('svlab-eng-lead') + $engineeringStaff
