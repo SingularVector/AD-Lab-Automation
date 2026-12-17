@@ -2,7 +2,7 @@
 .NOTES
 ===========================================================================
 Created on:     2026-12-01
-Last Modified:  2026-12-01
+Last Modified:  2026-12-17
 Created by:     Daniele Catanesi
 Filename:       New-ADLabDataset.ps1
 ===========================================================================
@@ -26,11 +26,44 @@ param
     [Parameter(Mandatory)]
     [string]$LabDomain,
 
-    [int]$Seed = 42
+    [int]$Seed = 42,
+
+    [ValidateRange(9, 10000)]
+    [int]$UserCount = 25,
+
+    [ValidateRange(0, 10000)]
+    [int]$ContractorCount = 1,
+
+    [ValidateRange(0, 10000)]
+    [int]$ServiceAccountCount = 0,
+
+    [ValidateRange(0, 10000)]
+    [int]$UsersWithoutManager = 0,
+
+    [switch]$ExtendedScenarios
 )
 
 $ErrorActionPreference = 'Stop'
-$marker = "SingularVector AD lab dataset v2; seed=$Seed"
+# Reserve a head, a lead and at least one staff member per department.
+$staffCount = $UserCount - $ContractorCount - 6
+if ($staffCount -lt 3)
+{
+    throw 'UserCount must allow nine employees in addition to ContractorCount.'
+}
+
+if ($UsersWithoutManager -gt $staffCount)
+{
+    throw 'UsersWithoutManager cannot exceed the number of non-management employees.'
+}
+
+# Different configurations must use a fresh dataset rather than silently
+# mixing marked objects created with different assumptions.
+$marker = "SingularVector AD lab dataset v3; seed=$Seed; users=$UserCount; contractors=$ContractorCount; services=$ServiceAccountCount; missingManagers=$UsersWithoutManager"
+if ($ExtendedScenarios)
+{
+    $marker += '; extended=true'
+}
+
 $domain = Get-ADDomain -Server $Server
 
 if ($domain.DNSRoot -ne $LabDomain)
@@ -43,6 +76,7 @@ $peopleDn = "OU=People,$rootDn"
 $employeesDn = "OU=Employees,$peopleDn"
 $contractorsDn = "OU=Contractors,$peopleDn"
 $groupsDn = "OU=Groups,$rootDn"
+$servicesDn = "OU=Service Accounts,$rootDn"
 
 $units = @(
     @{ Name = 'SVLab';       Path = $domain.DistinguishedName }
@@ -50,6 +84,10 @@ $units = @(
     @{ Name = 'Employees';   Path = $peopleDn }
     @{ Name = 'Contractors'; Path = $peopleDn }
     @{ Name = 'Groups';      Path = $rootDn }
+    if ($ServiceAccountCount -gt 0)
+    {
+        @{ Name = 'Service Accounts'; Path = $rootDn }
+    }
 )
 
 foreach ($unit in $units)
@@ -70,20 +108,19 @@ foreach ($unit in $units)
     }
     elseif ($existing.Description -ne $marker)
     {
-        throw "An unrelated OU already exists at '$($existing.DistinguishedName)'."
+        throw "OU '$($existing.DistinguishedName)' has a different dataset marker. Use a fresh lab or restore the pre-seeding snapshot."
     }
 }
 
 # Generate the same names and titles for the same seed. Stable account IDs
 # keep the reporting and group scenarios independent of display names.
 $random = [System.Random]::new($Seed)
-$givenNames = [System.Collections.Generic.List[string]]::new()
-$givenNames.AddRange([string[]]@(
+$givenNames = @(
     'Ada', 'Amir', 'Anya', 'Arun', 'Clara', 'Dara', 'Diego', 'Eli',
     'Eva', 'Farah', 'Hana', 'Ian', 'Iris', 'Jules', 'Kai', 'Lea',
     'Lina', 'Mara', 'Mina', 'Nia', 'Nora', 'Omar', 'Ren', 'Rosa',
     'Sam', 'Tara', 'Theo', 'Zara'
-))
+)
 $surnames = @('Ash', 'Brooks', 'Flint', 'Hart', 'Lake', 'Reed', 'Rowan', 'Vale')
 $departments = @(
     @{ Code = 'eng'; Name = 'Engineering'; Titles = @('Systems Engineer', 'Platform Engineer', 'QA Engineer') }
@@ -91,40 +128,153 @@ $departments = @(
     @{ Code = 'fin'; Name = 'Finance';     Titles = @('Accountant', 'Financial Analyst', 'Payroll Analyst') }
 )
 
+# Distribute staff as evenly as possible across the departments.
+$baseStaff = [int][Math]::Floor($staffCount / $departments.Count)
+$remainder = $staffCount % $departments.Count
+$departmentIndex = 0
+
 $people = @(
     foreach ($department in $departments)
     {
         $head = "svlab-$($department.Code)-head"
         $lead = "svlab-$($department.Code)-lead"
 
-        [pscustomobject]@{ Account = $head; Department = $department.Name; Title = "Head of $($department.Name)"; Manager = $null; Path = $employeesDn }
-        [pscustomobject]@{ Account = $lead; Department = $department.Name; Title = "$($department.Name) Team Lead"; Manager = $head; Path = $employeesDn }
-        foreach ($number in 1..6)
+        [pscustomobject]@{ Account = $head; Department = $department.Name; Title = "Head of $($department.Name)"; Manager = $null; Path = $employeesDn; AccountType = 'Employee'; Role = 'Head' }
+        [pscustomobject]@{ Account = $lead; Department = $department.Name; Title = "$($department.Name) Team Lead"; Manager = $head; Path = $employeesDn; AccountType = 'Employee'; Role = 'Lead' }
+
+        $departmentStaff = $baseStaff
+        if ($departmentIndex -lt $remainder)
+        {
+            $departmentStaff++
+        }
+
+        for ($number = 1; $number -le $departmentStaff; $number++)
         {
             [pscustomobject]@{
-                Account    = 'svlab-{0}-{1:00}' -f $department.Code, $number
-                Department = $department.Name
-                Title      = $department.Titles[$random.Next($department.Titles.Count)]
-                Manager    = $lead
-                Path       = $employeesDn
+                Account     = 'svlab-{0}-{1:00}' -f $department.Code, $number
+                Department  = $department.Name
+                Title       = $department.Titles[$random.Next($department.Titles.Count)]
+                Manager     = $lead
+                Path        = $employeesDn
+                AccountType = 'Employee'
+                Role        = 'Staff'
             }
         }
+
+        $departmentIndex++
     }
 
-    [pscustomobject]@{ Account = 'svlab-ops-ext'; Department = 'Operations'; Title = 'Support Contractor'; Manager = 'svlab-ops-lead'; Path = $contractorsDn }
+    for ($number = 1; $number -le $ContractorCount; $number++)
+    {
+        # Keep the original contractor account ID for the first contractor.
+        $account = 'svlab-ops-ext'
+        if ($number -gt 1)
+        {
+            $account = 'svlab-ops-ext-{0:00}' -f $number
+        }
+
+        [pscustomobject]@{ Account = $account; Department = 'Operations'; Title = 'Support Contractor'; Manager = 'svlab-ops-lead'; Path = $contractorsDn; AccountType = 'Contractor'; Role = 'Contractor' }
+    }
+
+    for ($number = 1; $number -le $ServiceAccountCount; $number++)
+    {
+        [pscustomobject]@{
+            Account     = 'svlab-svc-{0:000}' -f $number
+            Department  = $null
+            Title       = $null
+            Manager     = $null
+            Path        = $servicesDn
+            AccountType = 'Service'
+            Role        = 'Service'
+        }
+    }
 )
 
+# Select exact missing-manager cases deterministically from ordinary staff.
+# Department heads and service accounts already have no manager.
+$staff = @($people | Where-Object Role -eq 'Staff')
+for ($number = 0; $number -lt $UsersWithoutManager; $number++)
+{
+    $index = $random.Next($number, $staff.Count)
+    $selected = $staff[$index]
+    $staff[$index] = $staff[$number]
+    $staff[$number] = $selected
+    $selected.Manager = $null
+}
+
 $users = @{}
+$usedNamesByPath = @{}
+$identityNumber = 0
+$duplicateGivenName = $null
+$duplicateSurname = $null
 
 foreach ($person in $people)
 {
     $account = $person.Account
-    $nameIndex = $random.Next($givenNames.Count)
-    $givenName = $givenNames[$nameIndex]
-    $givenNames.RemoveAt($nameIndex)
-    $surname = $surnames[$random.Next($surnames.Count)]
-    $displayName = "$givenName $surname"
-    $person | Add-Member -NotePropertyName DisplayName -NotePropertyValue $displayName
+    $givenName = $null
+    $surname = $null
+    $displayName = $account
+    if ($person.AccountType -ne 'Service')
+    {
+        $givenName = $givenNames[$random.Next($givenNames.Count)]
+        $surname = $surnames[$random.Next($surnames.Count)]
+        if ($ExtendedScenarios)
+        {
+            # Guarantee a duplicate display name without compromising account IDs.
+            switch ($account)
+            {
+                'svlab-eng-01'
+                {
+                    $duplicateGivenName = $givenName
+                    $duplicateSurname = $surname
+                }
+                'svlab-ops-01'
+                {
+                    $givenName = $duplicateGivenName
+                    $surname = $duplicateSurname
+                }
+            }
+        }
+        $displayName = "$surname, $givenName"
+    }
+    # AD requires unique object names within each OU. Keep display names
+    # identical and distinguish later duplicates by their stable logon ID.
+    if (-not $usedNamesByPath.ContainsKey($person.Path))
+    {
+        $usedNamesByPath[$person.Path] = @{}
+    }
+
+    $namesInOU = $usedNamesByPath[$person.Path]
+    $objectName = $displayName
+    if ($namesInOU.ContainsKey($objectName))
+    {
+        $objectName = "$displayName ($account)"
+    }
+
+    $namesInOU[$objectName] = $true
+    $person | Add-Member -NotePropertyMembers @{
+        Name        = $objectName
+        DisplayName = $displayName
+    }
+
+    if ($ExtendedScenarios -and $person.AccountType -ne 'Service')
+    {
+        # Assign synthetic HR attributes, with two known incomplete records.
+        $identityNumber++
+        $person | Add-Member -NotePropertyMembers @{
+            EmployeeID   = 'SV-{0:00000}' -f $identityNumber
+            EmployeeType = $person.AccountType
+            Company      = 'SingularVector Lab'
+            Office       = @('Zurich', 'Locarno', 'Geneva')[($identityNumber - 1) % 3]
+            Mail         = "$account@example.test"
+        }
+
+        switch ($account)
+        {
+            'svlab-ops-01' { $person.Department = $null }
+            'svlab-fin-01' { $person.Title = $null }
+        }
+    }
 
     $lookup = @{
         Filter      = "SamAccountName -eq '$account'"
@@ -138,12 +288,8 @@ foreach ($person in $people)
     if (-not $existing)
     {
         $newUser = @{
-            Name              = $displayName
+            Name              = $objectName
             DisplayName       = $displayName
-            GivenName         = $givenName
-            Surname           = $surname
-            Department        = $person.Department
-            Title             = $person.Title
             SamAccountName    = $account
             UserPrincipalName = "$account@$LabDomain"
             Path              = $person.Path
@@ -152,6 +298,29 @@ foreach ($person in $people)
             PassThru          = $true
             Server            = $Server
         }
+        if ($person.AccountType -ne 'Service')
+        {
+            $newUser.GivenName = $givenName
+            $newUser.Surname = $surname
+            if ($person.Department)
+            {
+                $newUser.Department = $person.Department
+            }
+            if ($person.Title)
+            {
+                $newUser.Title = $person.Title
+            }
+
+            if ($ExtendedScenarios)
+            {
+                $newUser.EmployeeID = $person.EmployeeID
+                $newUser.Company = $person.Company
+                $newUser.Office = $person.Office
+                $newUser.EmailAddress = $person.Mail
+                $newUser.OtherAttributes = @{ 'employeeType' = $person.EmployeeType }
+            }
+        }
+
         $existing = New-ADUser @newUser
     }
     elseif ($existing.Description -ne $marker)
@@ -181,7 +350,13 @@ foreach ($person in $people)
 
 $groups = @{}
 
-foreach ($name in 'SVLab-Engineering', 'SVLab-FileReaders')
+$groupNames = @('SVLab-Engineering', 'SVLab-FileReaders')
+if ($ExtendedScenarios)
+{
+    $groupNames += 'SVLab-Operations', 'SVLab-Finance', 'SVLab-Empty'
+}
+
+foreach ($name in $groupNames)
 {
     $lookup = @{
         Filter      = "SamAccountName -eq '$name'"
@@ -216,7 +391,7 @@ foreach ($name in 'SVLab-Engineering', 'SVLab-FileReaders')
 
 $engineering = $groups['SVLab-Engineering']
 $fileReaders = $groups['SVLab-FileReaders']
-$engineeringStaff = @(1..6 | ForEach-Object { 'svlab-eng-{0:00}' -f $_ })
+$engineeringStaff = @($people | Where-Object { $_.Department -eq 'Engineering' -and $_.Role -eq 'Staff' } | Select-Object -ExpandProperty Account)
 $memberships = @(
     foreach ($account in $engineeringStaff)
     {
@@ -224,6 +399,26 @@ $memberships = @(
     }
     @{ Group = $fileReaders; Member = $engineering }
     @{ Group = $fileReaders; Member = $users['svlab-eng-lead'] }
+
+    if ($ExtendedScenarios)
+    {
+        # Group membership is a deliberately independent fixture. The first
+        # Operations staff member has no additional fixture group memberships.
+        foreach ($person in $people)
+        {
+            if ($person.Role -ne 'Staff')
+            {
+                continue
+            }
+
+            switch -Wildcard ($person.Account)
+            {
+                'svlab-ops-01' { break }
+                'svlab-ops-*'  { @{ Group = $groups['SVLab-Operations']; Member = $users[$person.Account] } }
+                'svlab-fin-*'  { @{ Group = $groups['SVLab-Finance']; Member = $users[$person.Account] } }
+            }
+        }
+    }
 )
 
 foreach ($membership in $memberships)
@@ -238,10 +433,38 @@ foreach ($membership in $memberships)
 }
 
 # Return the expected fixture so it can be saved or compared with AD queries.
+$expectedGroups = @(
+    foreach ($name in $groupNames)
+    {
+        $group = $groups[$name]
+        [pscustomobject]@{
+            Name = $name
+            DirectMembers = @($memberships | Where-Object { $_.Group.DistinguishedName -eq $group.DistinguishedName } | ForEach-Object {
+                if ($_.Member.SamAccountName)
+                {
+                    $_.Member.SamAccountName
+                }
+                else
+                {
+                    # The only nested group in the fixture is Engineering.
+                    'SVLab-Engineering'
+                }
+            })
+        }
+    }
+)
+
 [pscustomobject]@{
     Domain              = $domain.DNSRoot
     Seed                = $Seed
     RootOU              = $rootDn
+    UserCount           = $UserCount
+    ContractorCount     = $ContractorCount
+    ServiceAccountCount = $ServiceAccountCount
+    UsersWithoutManager = $UsersWithoutManager
+    AccountsWithoutManager = @($people | Where-Object { -not $_.Manager } | Select-Object -ExpandProperty Account)
+    ExtendedScenarios   = [bool]$ExtendedScenarios
+    Groups              = $expectedGroups
     Users               = $people
     FileReadersDirect   = @('SVLab-Engineering', 'svlab-eng-lead')
     FileReadersExpanded = @('svlab-eng-lead') + $engineeringStaff
