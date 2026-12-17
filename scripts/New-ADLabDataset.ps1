@@ -203,6 +203,7 @@ for ($number = 0; $number -lt $UsersWithoutManager; $number++)
 }
 
 $users = @{}
+$usedNamesByPath = @{}
 $identityNumber = 0
 $duplicateGivenName = $null
 $duplicateSurname = $null
@@ -210,8 +211,6 @@ $duplicateSurname = $null
 foreach ($person in $people)
 {
     $account = $person.Account
-    # Names can repeat in a large directory. The stable account ID is used
-    # as the CN so users with identical display names can share an OU.
     $givenName = $null
     $surname = $null
     $displayName = $account
@@ -238,7 +237,25 @@ foreach ($person in $people)
         }
         $displayName = "$surname, $givenName"
     }
-    $person | Add-Member -NotePropertyName DisplayName -NotePropertyValue $displayName
+    # AD requires unique object names within each OU. Keep display names
+    # identical and distinguish later duplicates by their stable logon ID.
+    if (-not $usedNamesByPath.ContainsKey($person.Path))
+    {
+        $usedNamesByPath[$person.Path] = @{}
+    }
+
+    $namesInOU = $usedNamesByPath[$person.Path]
+    $objectName = $displayName
+    if ($namesInOU.ContainsKey($objectName))
+    {
+        $objectName = "$displayName ($account)"
+    }
+
+    $namesInOU[$objectName] = $true
+    $person | Add-Member -NotePropertyMembers @{
+        Name        = $objectName
+        DisplayName = $displayName
+    }
 
     if ($ExtendedScenarios -and $person.AccountType -ne 'Service')
     {
@@ -271,7 +288,7 @@ foreach ($person in $people)
     if (-not $existing)
     {
         $newUser = @{
-            Name              = $account
+            Name              = $objectName
             DisplayName       = $displayName
             SamAccountName    = $account
             UserPrincipalName = "$account@$LabDomain"

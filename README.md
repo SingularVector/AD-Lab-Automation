@@ -44,7 +44,7 @@ $expected = .\scripts\New-ADLabDataset.ps1 @lab
 
 This creates 480 employees, 20 contractors and 15 service accounts. There are 10 additional employees without managers, on top of the three department heads and 15 service accounts.
 
-The script creates SVLab at the domain root, with People/Employees, People/Contractors, and Groups beneath it. Service Accounts is created when requested. Staff are distributed evenly across Engineering, Operations and Finance, with any remainder assigned in that order. Stable account IDs are also used as the CN to allow duplicate display names. Contractors report to the Operations lead. The default FileReaders scenario still has two direct members and seven recursive users; larger datasets adjust group membership automatically.
+The script creates SVLab at the domain root, with People/Employees, People/Contractors, and Groups beneath it. Service Accounts is created when requested. Staff are distributed evenly across Engineering, Operations and Finance, with any remainder assigned in that order. Human account names use the surname, given name format. When names repeat within an OU, later accounts have their account ID appended to the CN. Their display names still match. Contractors report to the Operations lead. The default FileReaders scenario still has two direct members and seven recursive users; larger datasets adjust group membership automatically.
 
 ## Extended test scenarios
 
@@ -58,7 +58,7 @@ This optional profile adds synthetic employee IDs, employee types, company, offi
 
 | Scenario | Expected result |
 | --- | --- |
-| Duplicate display name | svlab-eng-01 and svlab-ops-01 share a name but have unique account IDs and CNs |
+| Duplicate display name | svlab-eng-01 and svlab-ops-01 share a display name but have unique account IDs and CNs |
 | Missing department | svlab-ops-01 |
 | Missing title | svlab-fin-01 |
 | No additional fixture group | svlab-ops-01 (standard AD primary group still applies) |

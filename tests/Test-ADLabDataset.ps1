@@ -45,7 +45,7 @@ function New-ADUser {
     param($Name,$DisplayName,$GivenName,$Surname,$Department,$Title,$SamAccountName,$UserPrincipalName,$Path,$Description,$Enabled,$PassThru,$Server,$EmployeeID,$Company,$Office,$EmailAddress,$OtherAttributes)
     if ($Enabled) { throw 'Unexpected enabled account' }
     if ($script:objects.ContainsKey("$Path|$SamAccountName")) { throw 'Duplicate user' }
-    $user = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; SamAccountName = $SamAccountName; Description = $Description; Manager = $null; GivenName = $GivenName; Surname = $Surname; Department = $Department; Title = $Title; EmployeeID = $EmployeeID; Company = $Company; Office = $Office; Mail = $EmailAddress; EmployeeType = $OtherAttributes.employeeType; DisplayName = $DisplayName }
+    $user = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; SamAccountName = $SamAccountName; Name = $Name; Description = $Description; Manager = $null; GivenName = $GivenName; Surname = $Surname; Department = $Department; Title = $Title; EmployeeID = $EmployeeID; Company = $Company; Office = $Office; Mail = $EmailAddress; EmployeeType = $OtherAttributes.employeeType; DisplayName = $DisplayName }
     $script:objects["$Path|$SamAccountName"] = $user
     $script:writes++
     $user
@@ -88,9 +88,12 @@ function Add-ADGroupMember {
     $default = & $scriptPath @lab
     Assert-True ($default.Users.Count -eq 25) 'Default count'
     $employee = $default.Users | Where-Object Account -eq 'svlab-eng-01'
-    $actualEmployee = Get-MockObject "CN=$($employee.Account),$($employee.Path)"
+    $actualEmployee = Get-MockObject "CN=$($employee.Name),$($employee.Path)"
     $expectedDisplayName = "$($actualEmployee.Surname), $($actualEmployee.GivenName)"
     Assert-True ($actualEmployee.DisplayName -ceq $expectedDisplayName) 'AD display name uses surname, given name'
+    $firstEmployee = $default.Users[0]
+    $actualFirstEmployee = Get-MockObject "CN=$($firstEmployee.Name),$($firstEmployee.Path)"
+    Assert-True ($actualFirstEmployee.Name -ceq $actualFirstEmployee.DisplayName) 'First AD object uses the display name as its CN'
     Assert-True ($employee.DisplayName -ceq $expectedDisplayName) 'Manifest uses the same display name'
     Assert-True ($default.FileReadersExpanded.Count -eq 7) 'Default nested group count'
     $writes = Get-MockWrites
@@ -106,6 +109,8 @@ function Add-ADGroupMember {
     Reset-Mock
     $large = & $scriptPath @lab -UserCount 501 -ContractorCount 20 -ServiceAccountCount 15 -UsersWithoutManager 10
     Assert-True ($large.Users.Count -eq 516) 'Large dataset count'
+    $uniqueNames = @($large.Users | ForEach-Object { "$($_.Name)|$($_.Path)" } | Sort-Object -Unique)
+    Assert-True ($uniqueNames.Count -eq 516) 'Object names must be unique within each OU'
     Assert-True (@($large.Users | Where-Object AccountType -eq 'Contractor').Count -eq 20) 'Contractor count'
     Assert-True (@($large.Users | Where-Object AccountType -eq 'Service').Count -eq 15) 'Service count'
     Assert-True ($large.AccountsWithoutManager.Count -eq 28) 'Missing manager count'
@@ -134,8 +139,9 @@ function Add-ADGroupMember {
     $ops = $extended.Users | Where-Object Account -eq 'svlab-ops-01'
     $fin = $extended.Users | Where-Object Account -eq 'svlab-fin-01'
     Assert-True ($eng.DisplayName -eq $ops.DisplayName -and $eng.Account -ne $ops.Account) 'Duplicate display names'
+    Assert-True ($ops.Name -ceq "$($ops.DisplayName) ($($ops.Account))" -and $ops.Name -ne $eng.Name) 'Duplicate names use an account suffix'
     Assert-True (-not $ops.Department -and -not $fin.Title) 'Known missing attributes'
-    $actualOps = Get-MockObject "CN=$($ops.Account),$($ops.Path)"
+    $actualOps = Get-MockObject "CN=$($ops.Name),$($ops.Path)"
     Assert-True (-not $actualOps.Department -and $actualOps.EmployeeID -eq $ops.EmployeeID -and $actualOps.EmployeeType -eq 'Employee') 'Extended attributes written'
     $human = @($extended.Users | Where-Object AccountType -ne 'Service')
     Assert-True (@($human.EmployeeID | Sort-Object -Unique).Count -eq 25) 'Unique employee IDs'
