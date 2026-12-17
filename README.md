@@ -34,7 +34,7 @@ The default remains 25 human accounts (24 employees and one contractor). All new
 Reserve at least nine employees (three heads, three leads and at least one ordinary employee per department). UsersWithoutManager cannot exceed the number of ordinary employees. Counts may be zero where applicable.
 
 ```powershell
-$lab.UserCount = 500
+$lab.UserCount = 501
 $lab.ContractorCount = 20
 $lab.ServiceAccountCount = 15
 $lab.UsersWithoutManager = 10
@@ -42,13 +42,13 @@ $lab.UsersWithoutManager = 10
 $expected = .\scripts\New-ADLabDataset.ps1 @lab
 ```
 
-This creates 480 employees, 20 contractors and 15 service accounts. There are 10 additional employees without managers, on top of the three department heads and 15 service accounts.
+This creates 481 employees, 20 contractors and 15 service accounts. There are 10 additional employees without managers, on top of the three department heads and 15 service accounts.
 
 The script creates SVLab at the domain root, with People/Employees, People/Contractors, and Groups beneath it. Service Accounts is created when requested. Staff are distributed evenly across Engineering, Operations and Finance, with any remainder assigned in that order. Human account names use the surname, given name format. When names repeat within an OU, later accounts have their account ID appended to the CN. Their display names still match. Contractors report to the Operations lead. The default FileReaders scenario still has two direct members and seven recursive users; larger datasets adjust group membership automatically.
 
 ## Extended test scenarios
 
-Use `-ExtendedScenarios` on a fresh dataset for identity lifecycle and directory reporting experiments:
+Use `-ExtendedScenarios` on a fresh dataset for identity lifecycle and directory reporting experiments. If you already ran the seed command above, restore a pre-seeding snapshot or use a fresh lab before adding this switch.
 
 ```powershell
 $expected = .\scripts\New-ADLabDataset.ps1 @lab -ExtendedScenarios
@@ -73,7 +73,13 @@ Run with the same configuration and PowerShell runtime to reuse marked objects, 
 
 The dataset marker includes all generation parameters. Existing v2 datasets or a different configuration are deliberately rejected. Use a fresh lab or restore a pre-seeding snapshot; no automatic migration, deletion or resizing is performed. A directory error stops the run; earlier successful writes remain in AD.
 
-The script is [New-ADLabDataset.ps1](scripts/New-ADLabDataset.ps1). See the mocked smoke test in tests for local verification. The 25-account default and a 516-account extended fixture were tested on a Windows AD DS lab. The larger fixture produced the expected nested group count, duplicate display names with distinct object names, and missing attributes. A rerun returned the same directory counts.
+Run the [mocked smoke test](tests/Test-ADLabDataset.ps1) in a fresh PowerShell process:
+
+```powershell
+pwsh -NoProfile -File ./tests/Test-ADLabDataset.ps1
+```
+
+For the commands and expected results from the 25-account and 516-account Windows AD DS runs, see [Verify the seed in a lab domain](docs/verify-lab-dataset.md).
 
 ## License
 
