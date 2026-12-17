@@ -2,7 +2,7 @@
 .NOTES
 ===========================================================================
 Created on:     2026-12-14
-Last Modified:  2026-12-14
+Last Modified:  2026-12-17
 Created by:     SingularVector
 Filename:       Test-ADLabDataset.ps1
 ===========================================================================
@@ -45,7 +45,7 @@ function New-ADUser {
     param($Name,$DisplayName,$GivenName,$Surname,$Department,$Title,$SamAccountName,$UserPrincipalName,$Path,$Description,$Enabled,$PassThru,$Server,$EmployeeID,$Company,$Office,$EmailAddress,$OtherAttributes)
     if ($Enabled) { throw 'Unexpected enabled account' }
     if ($script:objects.ContainsKey("$Path|$SamAccountName")) { throw 'Duplicate user' }
-    $user = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; SamAccountName = $SamAccountName; Description = $Description; Manager = $null; GivenName = $GivenName; Department = $Department; Title = $Title; EmployeeID = $EmployeeID; Company = $Company; Office = $Office; Mail = $EmailAddress; EmployeeType = $OtherAttributes.employeeType; DisplayName = $DisplayName }
+    $user = [pscustomobject]@{ DistinguishedName = "CN=$Name,$Path"; SamAccountName = $SamAccountName; Description = $Description; Manager = $null; GivenName = $GivenName; Surname = $Surname; Department = $Department; Title = $Title; EmployeeID = $EmployeeID; Company = $Company; Office = $Office; Mail = $EmailAddress; EmployeeType = $OtherAttributes.employeeType; DisplayName = $DisplayName }
     $script:objects["$Path|$SamAccountName"] = $user
     $script:writes++
     $user
@@ -87,6 +87,11 @@ function Add-ADGroupMember {
     $lab = @{ Server = 'mock'; LabDomain = 'adlab.test'; Seed = 42 }
     $default = & $scriptPath @lab
     Assert-True ($default.Users.Count -eq 25) 'Default count'
+    $employee = $default.Users | Where-Object Account -eq 'svlab-eng-01'
+    $actualEmployee = Get-MockObject "CN=$($employee.Account),$($employee.Path)"
+    $expectedDisplayName = "$($actualEmployee.Surname), $($actualEmployee.GivenName)"
+    Assert-True ($actualEmployee.DisplayName -ceq $expectedDisplayName) 'AD display name uses surname, given name'
+    Assert-True ($employee.DisplayName -ceq $expectedDisplayName) 'Manifest uses the same display name'
     Assert-True ($default.FileReadersExpanded.Count -eq 7) 'Default nested group count'
     $writes = Get-MockWrites
     $repeat = & $scriptPath @lab

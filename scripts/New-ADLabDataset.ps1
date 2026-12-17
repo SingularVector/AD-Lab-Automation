@@ -2,7 +2,7 @@
 .NOTES
 ===========================================================================
 Created on:     2026-12-01
-Last Modified:  2026-12-14
+Last Modified:  2026-12-17
 Created by:     Daniele Catanesi
 Filename:       New-ADLabDataset.ps1
 ===========================================================================
@@ -236,7 +236,7 @@ foreach ($person in $people)
                 }
             }
         }
-        $displayName = "$givenName $surname"
+        $displayName = "$surname, $givenName"
     }
     $person | Add-Member -NotePropertyName DisplayName -NotePropertyValue $displayName
 
