@@ -73,7 +73,7 @@ Run with the same configuration and PowerShell runtime to reuse marked objects, 
 
 The dataset marker includes all generation parameters. Existing v2 datasets or a different configuration are deliberately rejected. Use a fresh lab or restore a pre-seeding snapshot; no automatic migration, deletion or resizing is performed. A directory error stops the run; earlier successful writes remain in AD.
 
-The script is [New-ADLabDataset.ps1](scripts/New-ADLabDataset.ps1). See the mocked smoke test in tests for local verification. A real Windows AD domain run is still pending.
+The script is [New-ADLabDataset.ps1](scripts/New-ADLabDataset.ps1). See the mocked smoke test in tests for local verification. The 25-account default and a 516-account extended fixture were tested on a Windows AD DS lab. The larger fixture produced the expected nested group count, duplicate display names with distinct object names, and missing attributes. A rerun returned the same directory counts.
 
 ## License
 
