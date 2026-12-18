@@ -46,6 +46,29 @@ This creates 481 employees, 20 contractors and 15 service accounts. There are 10
 
 The script creates SVLab at the domain root, with People/Employees, People/Contractors, and Groups beneath it. Service Accounts is created when requested. Staff are distributed evenly across Engineering, Operations and Finance, with any remainder assigned in that order. Human account names use the surname, given name format. When names repeat within an OU, later accounts have their account ID appended to the CN. Their display names still match. Contractors report to the Operations lead. The default FileReaders scenario still has two direct members and seven recursive users; larger datasets adjust group membership automatically.
 
+## Geographic layout
+
+The default `-Layout Simple` uses the existing tree. For OU-scoped reporting and cross-city relationships, run the seeder against a fresh lab with:
+
+```powershell
+$expected = .\scripts\New-ADLabDataset.ps1 @lab -Layout Geographic
+```
+
+Geographic mode creates `SVLab/Sites/<region>/<city>`. Each city has `People/Employees`, `People/Contractors` and its own `Groups` OU.
+
+| Region | Cities |
+| --- | --- |
+| Europe | Zurich, London |
+| America | New York, Toronto |
+| Asia | Singapore, Tokyo |
+| Oceania | Sydney, Auckland |
+
+The seed determines a repeatable city order for distributing people. Small populations can leave some city OUs empty. Human accounts have an `Office` matching their city and services stay in the root Service Accounts OU when requested. The manifest reports the layout, site paths and city assignments.
+
+Each city has an `SVLab-<City>-Users` group containing its employees and contractors. The existing FileReaders group lives in Zurich and nests the Engineering group from London. Engineering staff can be in any city. The first Engineering employee is placed in London and the Engineering lead in Zurich, so the manager link spans cities when that employee is assigned a manager. Extended mode puts the two deliberate duplicate display names in the same London employees OU.
+
+Switch layouts using a fresh lab or a pre-seeding snapshot. The script rejects a layout mismatch before writing to the existing fixture.
+
 ## Extended test scenarios
 
 Use `-ExtendedScenarios` on a fresh dataset for identity lifecycle and directory reporting experiments. If you already ran the seed command above, restore a pre-seeding snapshot or use a fresh lab before adding this switch.
@@ -61,7 +84,7 @@ This optional profile adds synthetic employee IDs, employee types, company, offi
 | Duplicate display name | svlab-eng-01 and svlab-ops-01 share a display name but have unique account IDs and CNs |
 | Missing department | svlab-ops-01 |
 | Missing title | svlab-fin-01 |
-| No additional fixture group | svlab-ops-01 (standard AD primary group still applies) |
+| Excluded from the Operations group | svlab-ops-01 (Geographic mode still adds the city group, and the standard AD primary group still applies) |
 | Empty group | SVLab-Empty |
 | Additional department groups | SVLab-Operations and SVLab-Finance contain staff, excluding svlab-ops-01 |
 

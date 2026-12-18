@@ -2,7 +2,7 @@
 .NOTES
 ===========================================================================
 Created on:     2026-12-01
-Last Modified:  2026-12-17
+Last Modified:  2026-12-18
 Created by:     Daniele Catanesi
 Filename:       New-ADLabDataset.ps1
 ===========================================================================
@@ -40,6 +40,9 @@ param
     [ValidateRange(0, 10000)]
     [int]$UsersWithoutManager = 0,
 
+    [ValidateSet('Simple', 'Geographic')]
+    [string]$Layout = 'Simple',
+
     [switch]$ExtendedScenarios
 )
 
@@ -64,6 +67,11 @@ if ($ExtendedScenarios)
     $marker += '; extended=true'
 }
 
+if ($Layout -eq 'Geographic')
+{
+    $marker += '; layout=geographic'
+}
+
 $domain = Get-ADDomain -Server $Server
 
 if ($domain.DNSRoot -ne $LabDomain)
@@ -78,12 +86,55 @@ $contractorsDn = "OU=Contractors,$peopleDn"
 $groupsDn = "OU=Groups,$rootDn"
 $servicesDn = "OU=Service Accounts,$rootDn"
 
+$regions = [ordered]@{
+    Europe = @('Zurich', 'London')
+    America = @('New York', 'Toronto')
+    Asia = @('Singapore', 'Tokyo')
+    Oceania = @('Sydney', 'Auckland')
+}
+$sites = [ordered]@{}
+
 $units = @(
     @{ Name = 'SVLab';       Path = $domain.DistinguishedName }
-    @{ Name = 'People';      Path = $rootDn }
-    @{ Name = 'Employees';   Path = $peopleDn }
-    @{ Name = 'Contractors'; Path = $peopleDn }
-    @{ Name = 'Groups';      Path = $rootDn }
+    if ($Layout -eq 'Geographic')
+    {
+        $sitesDn = "OU=Sites,$rootDn"
+        @{ Name = 'Sites'; Path = $rootDn }
+
+        foreach ($region in $regions.Keys)
+        {
+            $regionDn = "OU=$region,$sitesDn"
+            @{ Name = $region; Path = $sitesDn }
+
+            foreach ($city in $regions[$region])
+            {
+                $cityDn = "OU=$city,$regionDn"
+                $cityPeopleDn = "OU=People,$cityDn"
+                $sites[$city] = [pscustomobject]@{
+                    Region      = $region
+                    City        = $city
+                    Code        = $city.Replace(' ', '')
+                    Employees   = "OU=Employees,$cityPeopleDn"
+                    Contractors = "OU=Contractors,$cityPeopleDn"
+                    Groups      = "OU=Groups,$cityDn"
+                }
+
+                @{ Name = $city;          Path = $regionDn }
+                @{ Name = 'People';      Path = $cityDn }
+                @{ Name = 'Employees';   Path = $cityPeopleDn }
+                @{ Name = 'Contractors'; Path = $cityPeopleDn }
+                @{ Name = 'Groups';      Path = $cityDn }
+            }
+        }
+    }
+    else
+    {
+        @{ Name = 'People';      Path = $rootDn }
+        @{ Name = 'Employees';   Path = $peopleDn }
+        @{ Name = 'Contractors'; Path = $peopleDn }
+        @{ Name = 'Groups';      Path = $rootDn }
+    }
+
     if ($ServiceAccountCount -gt 0)
     {
         @{ Name = 'Service Accounts'; Path = $rootDn }
@@ -202,6 +253,60 @@ for ($number = 0; $number -lt $UsersWithoutManager; $number++)
     $selected.Manager = $null
 }
 
+if ($Layout -eq 'Geographic')
+{
+    # Shuffle city order once, then cycle through it to spread the population.
+    # Keep this random stream separate from names, titles and manager selection.
+    $placementRandom = [System.Random]::new($Seed)
+    $cityOrder = @($sites.Keys)
+    for ($index = $cityOrder.Count - 1; $index -gt 0; $index--)
+    {
+        $otherIndex = $placementRandom.Next($index + 1)
+        $city = $cityOrder[$index]
+        $cityOrder[$index] = $cityOrder[$otherIndex]
+        $cityOrder[$otherIndex] = $city
+    }
+
+    # Anchor the cross-city reporting example and the same-OU duplicate.
+    $fixedCities = @{
+        'svlab-eng-lead' = 'Zurich'
+        'svlab-eng-01'   = 'London'
+    }
+    if ($ExtendedScenarios)
+    {
+        $fixedCities['svlab-ops-01'] = 'London'
+    }
+
+    $nextCity = 0
+    foreach ($person in $people)
+    {
+        if ($person.AccountType -eq 'Service')
+        {
+            continue
+        }
+
+        $city = $fixedCities[$person.Account]
+        if (-not $city)
+        {
+            $city = $cityOrder[$nextCity % $cityOrder.Count]
+            $nextCity++
+        }
+        $site = $sites[$city]
+
+        $person.Path = $site.Employees
+        if ($person.AccountType -eq 'Contractor')
+        {
+            $person.Path = $site.Contractors
+        }
+
+        $person | Add-Member -NotePropertyMembers @{
+            Region = $site.Region
+            City   = $site.City
+            Office = $site.City
+        }
+    }
+}
+
 $users = @{}
 $usedNamesByPath = @{}
 $identityNumber = 0
@@ -265,8 +370,13 @@ foreach ($person in $people)
             EmployeeID   = 'SV-{0:00000}' -f $identityNumber
             EmployeeType = $person.AccountType
             Company      = 'SingularVector Lab'
-            Office       = @('Zurich', 'Locarno', 'Geneva')[($identityNumber - 1) % 3]
             Mail         = "$account@example.test"
+        }
+
+        if ($Layout -eq 'Simple')
+        {
+            $office = @('Zurich', 'Locarno', 'Geneva')[($identityNumber - 1) % 3]
+            $person | Add-Member -NotePropertyName Office -NotePropertyValue $office
         }
 
         switch ($account)
@@ -311,11 +421,15 @@ foreach ($person in $people)
                 $newUser.Title = $person.Title
             }
 
+            if ($person.Office)
+            {
+                $newUser.Office = $person.Office
+            }
+
             if ($ExtendedScenarios)
             {
                 $newUser.EmployeeID = $person.EmployeeID
                 $newUser.Company = $person.Company
-                $newUser.Office = $person.Office
                 $newUser.EmailAddress = $person.Mail
                 $newUser.OtherAttributes = @{ 'employeeType' = $person.EmployeeType }
             }
@@ -356,11 +470,38 @@ if ($ExtendedScenarios)
     $groupNames += 'SVLab-Operations', 'SVLab-Finance', 'SVLab-Empty'
 }
 
+$groupPaths = @{}
 foreach ($name in $groupNames)
 {
+    $groupPaths[$name] = $groupsDn
+}
+if ($Layout -eq 'Geographic')
+{
+    # Keep the existing group identities while placing them in city OUs.
+    $groupPaths['SVLab-Engineering'] = $sites['London'].Groups
+    $groupPaths['SVLab-FileReaders'] = $sites['Zurich'].Groups
+    if ($ExtendedScenarios)
+    {
+        $groupPaths['SVLab-Operations'] = $sites['Singapore'].Groups
+        $groupPaths['SVLab-Finance'] = $sites['New York'].Groups
+        $groupPaths['SVLab-Empty'] = $sites['Sydney'].Groups
+    }
+
+    # Each city gets a local group for its employees and contractors.
+    foreach ($site in $sites.Values)
+    {
+        $name = "SVLab-$($site.Code)-Users"
+        $groupNames += $name
+        $groupPaths[$name] = $site.Groups
+    }
+}
+
+foreach ($name in $groupNames)
+{
+    $groupPath = $groupPaths[$name]
     $lookup = @{
         Filter      = "SamAccountName -eq '$name'"
-        SearchBase  = $groupsDn
+        SearchBase  = $groupPath
         SearchScope = 'OneLevel'
         Properties  = 'Member', 'Description'
         Server      = $Server
@@ -374,7 +515,7 @@ foreach ($name in $groupNames)
             SamAccountName = $name
             GroupScope     = 'Global'
             GroupCategory  = 'Security'
-            Path           = $groupsDn
+            Path           = $groupPath
             Description    = $marker
             PassThru       = $true
             Server         = $Server
@@ -399,6 +540,18 @@ $memberships = @(
     }
     @{ Group = $fileReaders; Member = $engineering }
     @{ Group = $fileReaders; Member = $users['svlab-eng-lead'] }
+
+    if ($Layout -eq 'Geographic')
+    {
+        foreach ($person in $people)
+        {
+            if ($person.City)
+            {
+                $code = $sites[$person.City].Code
+                @{ Group = $groups["SVLab-$code-Users"]; Member = $users[$person.Account] }
+            }
+        }
+    }
 
     if ($ExtendedScenarios)
     {
@@ -439,6 +592,7 @@ $expectedGroups = @(
         $group = $groups[$name]
         [pscustomobject]@{
             Name = $name
+            Path = $groupPaths[$name]
             DirectMembers = @($memberships | Where-Object { $_.Group.DistinguishedName -eq $group.DistinguishedName } | ForEach-Object {
                 if ($_.Member.SamAccountName)
                 {
@@ -458,6 +612,8 @@ $expectedGroups = @(
     Domain              = $domain.DNSRoot
     Seed                = $Seed
     RootOU              = $rootDn
+    Layout              = $Layout
+    Sites               = @($sites.Values)
     UserCount           = $UserCount
     ContractorCount     = $ContractorCount
     ServiceAccountCount = $ServiceAccountCount

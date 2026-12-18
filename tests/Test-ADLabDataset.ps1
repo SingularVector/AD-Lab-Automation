@@ -149,6 +149,46 @@ function Add-ADGroupMember {
     $again = & $scriptPath @lab -ExtendedScenarios -ServiceAccountCount 2
     Assert-True ((Get-MockWrites) -eq $writes) 'Extended rerun must not write'
     Assert-True (($extended | ConvertTo-Json -Depth 8 -Compress) -eq ($again | ConvertTo-Json -Depth 8 -Compress)) 'Extended manifest must repeat'
+    Reset-Mock
+    $geo = & $scriptPath @lab -Layout Geographic -ExtendedScenarios -ServiceAccountCount 2
+    Assert-True ($geo.Sites.Count -eq 8) 'Geographic layout has eight cities'
+    Assert-True (@($geo.Sites.Region | Sort-Object -Unique).Count -eq 4) 'Geographic layout has four regions'
+    foreach ($site in $geo.Sites)
+    {
+        $group = $geo.Groups | Where-Object Name -eq "SVLab-$($site.Code)-Users"
+        Assert-True ($group.Path -eq $site.Groups) 'City group is in its own Groups OU'
+        $actual = Get-MockObject "CN=$($group.Name),$($site.Groups)"
+        $localUsers = @($geo.Users | Where-Object City -eq $site.City)
+        Assert-True ($localUsers.Count -gt 0 -and @($actual.Member).Count -eq $localUsers.Count) 'City group contains its local people'
+        foreach ($person in $localUsers)
+        {
+            Assert-True ($person.Path -in @($site.Employees, $site.Contractors)) 'User is under the correct city'
+            $actualUser = Get-MockObject "CN=$($person.Name),$($person.Path)"
+            Assert-True ($actualUser.Office -eq $site.City -and $actualUser.DistinguishedName -in $actual.Member) 'Office and city membership match placement'
+        }
+    }
+
+    $eng = $geo.Users | Where-Object Account -eq 'svlab-eng-01'
+    $ops = $geo.Users | Where-Object Account -eq 'svlab-ops-01'
+    $lead = $geo.Users | Where-Object Account -eq 'svlab-eng-lead'
+    $actualEng = Get-MockObject "CN=$($eng.Name),$($eng.Path)"
+    Assert-True ($eng.City -eq 'London' -and $lead.City -eq 'Zurich' -and $actualEng.Manager -eq "CN=$($lead.Name),$($lead.Path)") 'Cross-city manager is linked'
+    Assert-True ($eng.Path -eq $ops.Path -and $eng.DisplayName -eq $ops.DisplayName -and $eng.Name -ne $ops.Name) 'Extended duplicate stays in the same OU'
+    $readerGroup = $geo.Groups | Where-Object Name -eq 'SVLab-FileReaders'
+    $engineeringGroup = $geo.Groups | Where-Object Name -eq 'SVLab-Engineering'
+    $actualReaders = Get-MockObject "CN=$($readerGroup.Name),$($readerGroup.Path)"
+    Assert-True ($readerGroup.Path -ne $engineeringGroup.Path -and "CN=$($engineeringGroup.Name),$($engineeringGroup.Path)" -in $actualReaders.Member) 'Nested groups cross city OUs'
+    Assert-True (@($geo.Users | Where-Object { $_.AccountType -eq 'Service' -and $_.Path -eq "OU=Service Accounts,$($geo.RootOU)" }).Count -eq 2) 'Service accounts remain central'
+
+    $writes = Get-MockWrites
+    $again = & $scriptPath @lab -Layout Geographic -ExtendedScenarios -ServiceAccountCount 2
+    Assert-True ((Get-MockWrites) -eq $writes) 'Geographic rerun must not write'
+    Assert-True (($geo | ConvertTo-Json -Depth 8 -Compress) -eq ($again | ConvertTo-Json -Depth 8 -Compress)) 'Geographic placement must repeat'
+
+    $rejected = $false
+    try { & $scriptPath @lab -ExtendedScenarios -ServiceAccountCount 2 | Out-Null }
+    catch { $rejected = $_.Exception.Message -like '*different dataset marker*' }
+    Assert-True ($rejected -and ((Get-MockWrites) -eq $writes)) 'Switching layouts must fail before writes'
     Write-Host 'Mock AD smoke tests passed.'
 }
 finally
