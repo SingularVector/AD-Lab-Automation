@@ -2,7 +2,7 @@
 .NOTES
 ===========================================================================
 Created on:     2026-12-14
-Last Modified:  2026-12-17
+Last Modified:  2026-12-18
 Created by:     SingularVector
 Filename:       Test-ADLabDataset.ps1
 ===========================================================================
@@ -189,6 +189,24 @@ function Add-ADGroupMember {
     try { & $scriptPath @lab -ExtendedScenarios -ServiceAccountCount 2 | Out-Null }
     catch { $rejected = $_.Exception.Message -like '*different dataset marker*' }
     Assert-True ($rejected -and ((Get-MockWrites) -eq $writes)) 'Switching layouts must fail before writes'
+    # Keep the existing fixture and create a separately named one in the same domain.
+    $custom = & $scriptPath @lab -Layout Geographic -ExtendedScenarios -ServiceAccountCount 2 -Prefix DemoLab
+    Assert-True ($custom.Prefix -ceq 'DemoLab' -and $custom.RootOU -like 'OU=DemoLab,*') 'Custom root and manifest prefix'
+    Assert-True (@($custom.Users | Where-Object Account -notlike 'demolab-*').Count -eq 0) 'Every custom account uses the prefix'
+    Assert-True (@($custom.Groups | Where-Object Name -notlike 'DemoLab-*').Count -eq 0) 'Every custom group uses the prefix'
+    $agent = $custom.Users | Where-Object Account -eq 'demolab-eng-01'
+    $duplicate = $custom.Users | Where-Object Account -eq 'demolab-ops-01'
+    Assert-True ($agent.Manager -eq 'demolab-eng-lead' -and $agent.City -eq 'London') 'Custom manager and placement'
+    Assert-True ($agent.DisplayName -eq $duplicate.DisplayName -and $agent.Path -eq $duplicate.Path -and -not $duplicate.Department) 'Custom duplicate and missing department'
+    Assert-True ('DemoLab-Engineering' -cin $custom.FileReadersDirect -and 'demolab-eng-lead' -cin $custom.FileReadersExpanded) 'Custom nested group manifest'
+    $writes = Get-MockWrites
+    $null = & $scriptPath @lab -Layout Geographic -ExtendedScenarios -ServiceAccountCount 2 -Prefix DemoLab
+    Assert-True ((Get-MockWrites) -eq $writes) 'Custom rerun must not write'
+
+    $rejected = $false
+    try { & $scriptPath @lab -Prefix 'bad,name' | Out-Null }
+    catch { $rejected = $true }
+    Assert-True ($rejected -and ((Get-MockWrites) -eq $writes)) 'Invalid prefix must fail before writes'
     Write-Host 'Mock AD smoke tests passed.'
 }
 finally

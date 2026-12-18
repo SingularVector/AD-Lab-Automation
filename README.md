@@ -46,6 +46,16 @@ This creates 481 employees, 20 contractors and 15 service accounts. There are 10
 
 The script creates SVLab at the domain root, with People/Employees, People/Contractors, and Groups beneath it. Service Accounts is created when requested. Staff are distributed evenly across Engineering, Operations and Finance, with any remainder assigned in that order. Human account names use the surname, given name format. When names repeat within an OU, later accounts have their account ID appended to the CN. Their display names still match. Contractors report to the Operations lead. The default FileReaders scenario still has two direct members and seven recursive users; larger datasets adjust group membership automatically.
 
+## Name the fixture
+
+The default prefix is `SVLab`. Set `Prefix` to create a separate fixture with a different root OU, account names, UPN local parts and group names:
+
+```powershell
+$expected = .\scripts\New-ADLabDataset.ps1 @lab -Prefix DemoLab
+```
+
+This uses `OU=DemoLab`, logon names such as `demolab-eng-01` and groups such as `DemoLab-FileReaders`. The prefix accepts one to seven ASCII letters or digits and must start with a letter. The length keeps generated user logon names within 20 characters. Use the same prefix on reruns. A different prefix creates a separate fixture and leaves the earlier one in place.
+
 ## Geographic layout
 
 The default `-Layout Simple` uses the existing tree. For OU-scoped reporting and cross-city relationships, run the seeder against a fresh lab with:

@@ -3,7 +3,7 @@
 ===========================================================================
 Created on:     2026-12-01
 Last Modified:  2026-12-18
-Created by:     Daniele Catanesi
+Created by:     Daniele Catanesi - SingularVector
 Filename:       New-ADLabDataset.ps1
 ===========================================================================
 
@@ -43,12 +43,19 @@ param
     [ValidateSet('Simple', 'Geographic')]
     [string]$Layout = 'Simple',
 
-    [switch]$ExtendedScenarios
+    [switch]$ExtendedScenarios,
+
+    # The longest generated user logon names must fit in 20 characters.
+    [ValidatePattern('\A[A-Za-z][A-Za-z0-9]{0,6}\z')]
+    [string]$Prefix = 'SVLab'
 )
 
 $ErrorActionPreference = 'Stop'
+$accountPrefix = $Prefix.ToLowerInvariant()
+
 # Reserve a head, a lead and at least one staff member per department.
 $staffCount = $UserCount - $ContractorCount - 6
+
 if ($staffCount -lt 3)
 {
     throw 'UserCount must allow nine employees in addition to ContractorCount.'
@@ -62,6 +69,7 @@ if ($UsersWithoutManager -gt $staffCount)
 # Different configurations must use a fresh dataset rather than silently
 # mixing marked objects created with different assumptions.
 $marker = "SingularVector AD lab dataset v3; seed=$Seed; users=$UserCount; contractors=$ContractorCount; services=$ServiceAccountCount; missingManagers=$UsersWithoutManager"
+
 if ($ExtendedScenarios)
 {
     $marker += '; extended=true'
@@ -79,7 +87,7 @@ if ($domain.DNSRoot -ne $LabDomain)
     throw "Server '$Server' returned domain '$($domain.DNSRoot)', expected '$LabDomain'."
 }
 
-$rootDn = "OU=SVLab,$($domain.DistinguishedName)"
+$rootDn = "OU=$Prefix,$($domain.DistinguishedName)"
 $peopleDn = "OU=People,$rootDn"
 $employeesDn = "OU=Employees,$peopleDn"
 $contractorsDn = "OU=Contractors,$peopleDn"
@@ -95,7 +103,7 @@ $regions = [ordered]@{
 $sites = [ordered]@{}
 
 $units = @(
-    @{ Name = 'SVLab';       Path = $domain.DistinguishedName }
+    @{ Name = $Prefix;       Path = $domain.DistinguishedName }
     if ($Layout -eq 'Geographic')
     {
         $sitesDn = "OU=Sites,$rootDn"
@@ -187,8 +195,8 @@ $departmentIndex = 0
 $people = @(
     foreach ($department in $departments)
     {
-        $head = "svlab-$($department.Code)-head"
-        $lead = "svlab-$($department.Code)-lead"
+        $head = "$accountPrefix-$($department.Code)-head"
+        $lead = "$accountPrefix-$($department.Code)-lead"
 
         [pscustomobject]@{ Account = $head; Department = $department.Name; Title = "Head of $($department.Name)"; Manager = $null; Path = $employeesDn; AccountType = 'Employee'; Role = 'Head' }
         [pscustomobject]@{ Account = $lead; Department = $department.Name; Title = "$($department.Name) Team Lead"; Manager = $head; Path = $employeesDn; AccountType = 'Employee'; Role = 'Lead' }
@@ -202,7 +210,7 @@ $people = @(
         for ($number = 1; $number -le $departmentStaff; $number++)
         {
             [pscustomobject]@{
-                Account     = 'svlab-{0}-{1:00}' -f $department.Code, $number
+                Account     = "$accountPrefix-{0}-{1:00}" -f $department.Code, $number
                 Department  = $department.Name
                 Title       = $department.Titles[$random.Next($department.Titles.Count)]
                 Manager     = $lead
@@ -218,19 +226,19 @@ $people = @(
     for ($number = 1; $number -le $ContractorCount; $number++)
     {
         # Keep the original contractor account ID for the first contractor.
-        $account = 'svlab-ops-ext'
+        $account = "$accountPrefix-ops-ext"
         if ($number -gt 1)
         {
-            $account = 'svlab-ops-ext-{0:00}' -f $number
+            $account = "$accountPrefix-ops-ext-{0:00}" -f $number
         }
 
-        [pscustomobject]@{ Account = $account; Department = 'Operations'; Title = 'Support Contractor'; Manager = 'svlab-ops-lead'; Path = $contractorsDn; AccountType = 'Contractor'; Role = 'Contractor' }
+        [pscustomobject]@{ Account = $account; Department = 'Operations'; Title = 'Support Contractor'; Manager = "$accountPrefix-ops-lead"; Path = $contractorsDn; AccountType = 'Contractor'; Role = 'Contractor' }
     }
 
     for ($number = 1; $number -le $ServiceAccountCount; $number++)
     {
         [pscustomobject]@{
-            Account     = 'svlab-svc-{0:000}' -f $number
+            Account     = "$accountPrefix-svc-{0:000}" -f $number
             Department  = $null
             Title       = $null
             Manager     = $null
@@ -269,12 +277,12 @@ if ($Layout -eq 'Geographic')
 
     # Anchor the cross-city reporting example and the same-OU duplicate.
     $fixedCities = @{
-        'svlab-eng-lead' = 'Zurich'
-        'svlab-eng-01'   = 'London'
+        ("$accountPrefix-eng-lead") = 'Zurich'
+        ("$accountPrefix-eng-01")   = 'London'
     }
     if ($ExtendedScenarios)
     {
-        $fixedCities['svlab-ops-01'] = 'London'
+        $fixedCities["$accountPrefix-ops-01"] = 'London'
     }
 
     $nextCity = 0
@@ -328,12 +336,12 @@ foreach ($person in $people)
             # Guarantee a duplicate display name without compromising account IDs.
             switch ($account)
             {
-                'svlab-eng-01'
+                "$accountPrefix-eng-01"
                 {
                     $duplicateGivenName = $givenName
                     $duplicateSurname = $surname
                 }
-                'svlab-ops-01'
+                "$accountPrefix-ops-01"
                 {
                     $givenName = $duplicateGivenName
                     $surname = $duplicateSurname
@@ -381,8 +389,8 @@ foreach ($person in $people)
 
         switch ($account)
         {
-            'svlab-ops-01' { $person.Department = $null }
-            'svlab-fin-01' { $person.Title = $null }
+            "$accountPrefix-ops-01" { $person.Department = $null }
+            "$accountPrefix-fin-01" { $person.Title = $null }
         }
     }
 
@@ -464,10 +472,10 @@ foreach ($person in $people)
 
 $groups = @{}
 
-$groupNames = @('SVLab-Engineering', 'SVLab-FileReaders')
+$groupNames = @("$Prefix-Engineering", "$Prefix-FileReaders")
 if ($ExtendedScenarios)
 {
-    $groupNames += 'SVLab-Operations', 'SVLab-Finance', 'SVLab-Empty'
+    $groupNames += "$Prefix-Operations", "$Prefix-Finance", "$Prefix-Empty"
 }
 
 $groupPaths = @{}
@@ -478,19 +486,19 @@ foreach ($name in $groupNames)
 if ($Layout -eq 'Geographic')
 {
     # Keep the existing group identities while placing them in city OUs.
-    $groupPaths['SVLab-Engineering'] = $sites['London'].Groups
-    $groupPaths['SVLab-FileReaders'] = $sites['Zurich'].Groups
+    $groupPaths["$Prefix-Engineering"] = $sites['London'].Groups
+    $groupPaths["$Prefix-FileReaders"] = $sites['Zurich'].Groups
     if ($ExtendedScenarios)
     {
-        $groupPaths['SVLab-Operations'] = $sites['Singapore'].Groups
-        $groupPaths['SVLab-Finance'] = $sites['New York'].Groups
-        $groupPaths['SVLab-Empty'] = $sites['Sydney'].Groups
+        $groupPaths["$Prefix-Operations"] = $sites['Singapore'].Groups
+        $groupPaths["$Prefix-Finance"] = $sites['New York'].Groups
+        $groupPaths["$Prefix-Empty"] = $sites['Sydney'].Groups
     }
 
     # Each city gets a local group for its employees and contractors.
     foreach ($site in $sites.Values)
     {
-        $name = "SVLab-$($site.Code)-Users"
+        $name = "$Prefix-$($site.Code)-Users"
         $groupNames += $name
         $groupPaths[$name] = $site.Groups
     }
@@ -530,8 +538,8 @@ foreach ($name in $groupNames)
     $groups[$name] = $existing
 }
 
-$engineering = $groups['SVLab-Engineering']
-$fileReaders = $groups['SVLab-FileReaders']
+$engineering = $groups["$Prefix-Engineering"]
+$fileReaders = $groups["$Prefix-FileReaders"]
 $engineeringStaff = @($people | Where-Object { $_.Department -eq 'Engineering' -and $_.Role -eq 'Staff' } | Select-Object -ExpandProperty Account)
 $memberships = @(
     foreach ($account in $engineeringStaff)
@@ -539,7 +547,7 @@ $memberships = @(
         @{ Group = $engineering; Member = $users[$account] }
     }
     @{ Group = $fileReaders; Member = $engineering }
-    @{ Group = $fileReaders; Member = $users['svlab-eng-lead'] }
+    @{ Group = $fileReaders; Member = $users["$accountPrefix-eng-lead"] }
 
     if ($Layout -eq 'Geographic')
     {
@@ -548,7 +556,7 @@ $memberships = @(
             if ($person.City)
             {
                 $code = $sites[$person.City].Code
-                @{ Group = $groups["SVLab-$code-Users"]; Member = $users[$person.Account] }
+                @{ Group = $groups["$Prefix-$code-Users"]; Member = $users[$person.Account] }
             }
         }
     }
@@ -566,9 +574,9 @@ $memberships = @(
 
             switch -Wildcard ($person.Account)
             {
-                'svlab-ops-01' { break }
-                'svlab-ops-*'  { @{ Group = $groups['SVLab-Operations']; Member = $users[$person.Account] } }
-                'svlab-fin-*'  { @{ Group = $groups['SVLab-Finance']; Member = $users[$person.Account] } }
+                "$accountPrefix-ops-01" { break }
+                "$accountPrefix-ops-*"  { @{ Group = $groups["$Prefix-Operations"]; Member = $users[$person.Account] } }
+                "$accountPrefix-fin-*"  { @{ Group = $groups["$Prefix-Finance"]; Member = $users[$person.Account] } }
             }
         }
     }
@@ -601,7 +609,7 @@ $expectedGroups = @(
                 else
                 {
                     # The only nested group in the fixture is Engineering.
-                    'SVLab-Engineering'
+                    "$Prefix-Engineering"
                 }
             })
         }
@@ -612,6 +620,7 @@ $expectedGroups = @(
     Domain              = $domain.DNSRoot
     Seed                = $Seed
     RootOU              = $rootDn
+    Prefix              = $Prefix
     Layout              = $Layout
     Sites               = @($sites.Values)
     UserCount           = $UserCount
@@ -622,6 +631,6 @@ $expectedGroups = @(
     ExtendedScenarios   = [bool]$ExtendedScenarios
     Groups              = $expectedGroups
     Users               = $people
-    FileReadersDirect   = @('SVLab-Engineering', 'svlab-eng-lead')
-    FileReadersExpanded = @('svlab-eng-lead') + $engineeringStaff
+    FileReadersDirect   = @("$Prefix-Engineering", "$accountPrefix-eng-lead")
+    FileReadersExpanded = @("$accountPrefix-eng-lead") + $engineeringStaff
 }
