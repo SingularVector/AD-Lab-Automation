@@ -102,7 +102,7 @@ Run the [mocked smoke test](tests/Test-ADLabDataset.ps1) in a fresh PowerShell p
 pwsh -NoProfile -File ./tests/Test-ADLabDataset.ps1
 ```
 
-For the commands and expected results from the 25-account and 516-account Windows AD DS runs, see [Verify the seed in a lab domain](docs/verify-lab-dataset.md).
+For live AD checks for the default, extended and Geographic profiles, see [Verify the seed in a lab domain](docs/verify-lab-dataset.md).
 
 ## License
 
